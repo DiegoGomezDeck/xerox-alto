@@ -1,0 +1,59 @@
+name: Publish
+
+on:
+  workflow_dispatch:
+
+permissions: { contents: read }
+
+concurrency: { group: pages }
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Fetch the site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact_id }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the script that fetches it
+        run: tests/fetch-site-test.sh
+      - name: Fetch it and check it
+        run: ./fetch-site.sh "${RUNNER_TEMP}/site"
+        env:
+          SITE_ORIGIN: ${{ secrets.SITE_ORIGIN }}
+      - uses: actions/upload-pages-artifact@v5
+        id: upload
+        with:
+          path: ${{ runner.temp }}/site
+          retention-days: 1
+
+  deploy:
+    name: Publish it
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: { pages: write, id-token: write }
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: publish
+
+  clean:
+    name: Delete the copy kept for publishing
+    needs: [build, deploy]
+    if: ${{ always() && needs.build.outputs.artifact != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { actions: write }
+    steps:
+      - run: gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.build.outputs.artifact }}
